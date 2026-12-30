@@ -79,6 +79,9 @@ def _http_post_json(url: str, payload: Dict[str, Any], headers: Dict[str, str], 
         return json.loads(resp.read().decode("utf-8"))
 
 
+# =============================================================================
+# [LLM GENERATION] Knowledge-Grounded Response Generation (Gemini / OpenAI)
+# =============================================================================
 def generate_llm_response(
     system_prompt: str,
     user_message: str,
@@ -103,7 +106,7 @@ def generate_llm_response(
 
     full_system = f"{system_prompt}{context_block}"
 
-    # 1. Try Gemini REST API
+    # 1. [LLM GENERATION - GEMINI] Primary Google Gemini REST API call
     if _is_configured("GEMINI_API_KEY"):
         api_key = os.environ["GEMINI_API_KEY"]
         model = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
@@ -129,7 +132,7 @@ def generate_llm_response(
         except Exception:
             pass
 
-    # 2. Try OpenAI Chat Completions API
+    # 2. [LLM GENERATION - OPENAI] Fallback OpenAI Chat Completions API call
     if _is_configured("OPENAI_API_KEY"):
         api_key = os.environ["OPENAI_API_KEY"]
         model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
@@ -156,6 +159,9 @@ def generate_llm_response(
     return None, None
 
 
+# =============================================================================
+# [ASR - AUTOMATIC SPEECH RECOGNITION] Spoken Audio -> Text (Deepgram / Whisper)
+# =============================================================================
 def transcribe_audio(
     audio_bytes: bytes,
     mime_type: str = "audio/webm",
@@ -169,7 +175,7 @@ def transcribe_audio(
     if not audio_bytes:
         return None, None
 
-    # 1. Try Deepgram Nova-2
+    # 1. [ASR - DEEPGRAM NOVA-2] Streaming/prerecorded speech-to-text endpoint
     if _is_configured("DEEPGRAM_API_KEY"):
         api_key = os.environ["DEEPGRAM_API_KEY"]
         url = f"https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&language={language}"
@@ -197,7 +203,7 @@ def transcribe_audio(
         except Exception:
             pass
 
-    # 2. Try OpenAI Whisper (multipart/form-data)
+    # 2. [ASR - OPENAI WHISPER] Multipart audio upload to Whisper-1 endpoint
     if _is_configured("OPENAI_API_KEY"):
         api_key = os.environ["OPENAI_API_KEY"]
         boundary = f"----VoiceNexusBoundary{uuid.uuid4().hex}"
@@ -234,6 +240,9 @@ def transcribe_audio(
     return None, None
 
 
+# =============================================================================
+# [TTS - TEXT-TO-SPEECH] Text Response -> Spoken Audio MP3 (ElevenLabs / OpenAI)
+# =============================================================================
 def synthesize_speech(
     text: str,
     voice_id: Optional[str] = None,
@@ -246,7 +255,7 @@ def synthesize_speech(
     if not text or not text.strip():
         return None, None, None
 
-    # 1. Try ElevenLabs
+    # 1. [TTS - ELEVENLABS] Low-latency neural voice synthesis (eleven_turbo_v2_5)
     if _is_configured("ELEVENLABS_API_KEY"):
         api_key = os.environ["ELEVENLABS_API_KEY"]
         vid = voice_id or os.environ.get("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")
@@ -272,7 +281,7 @@ def synthesize_speech(
         except Exception:
             pass
 
-    # 2. Try OpenAI TTS
+    # 2. [TTS - OPENAI] Neural TTS-1 MP3 synthesis
     if _is_configured("OPENAI_API_KEY"):
         api_key = os.environ["OPENAI_API_KEY"]
         payload = {
