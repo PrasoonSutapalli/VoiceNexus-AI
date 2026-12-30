@@ -34,6 +34,33 @@ class HealthInsuranceVoiceAgent:
         self.crm_record: Optional[Dict[str, Any]] = None
         self.escalated = False
 
+    def _generate_turn_speech(
+        self,
+        user_input: str,
+        fallback_speech: str,
+        kb_context: Optional[Dict[str, Any]] = None,
+        state_instruction: str = "",
+    ) -> tuple[str, str]:
+        """
+        [LLM GENERATION] Generates a dynamic, non-hardcoded response via Gemini/OpenAI
+        when an API key is configured in .env; otherwise falls back to deterministic templates.
+        """
+        turn_system_prompt = (
+            f"{VOICE_AGENT_SYSTEM_PROMPT}\n\n"
+            f"CURRENT STATE: {self.state}\n"
+            f"COLLECTED PROFILE: {self.profile}\n"
+            f"NEXT OBJECTIVE: {state_instruction or 'Respond naturally and guide the customer to the next qualification step.'}"
+        )
+        llm_speech, llm_provider = generate_llm_response(
+            system_prompt=turn_system_prompt,
+            user_message=user_input,
+            history=self.history,
+            kb_context=kb_context,
+        )
+        if llm_speech:
+            return llm_speech, (llm_provider or "llm")
+        return fallback_speech, "deterministic_template"
+
     def _extract_entities(self, user_text: str):
         """Rule-based entity extractor for discovery slot-filling."""
         text = user_text.lower()
@@ -98,8 +125,13 @@ class HealthInsuranceVoiceAgent:
         if any(kw in user_lower for kw in escalation_keywords):
             self.escalated = True
             self.state = "ESCALATED"
-            speech = QUALIFICATION_SCRIPT_STEPS["ESCALATE_HUMAN"]
             action_triggered = BusinessActionHandler.schedule_callback(self.profile, reason="Customer Demanded Human Transfer")
+            # [LLM GENERATION] Generate empathetic escalation handoff response
+            speech, generation_provider = self._generate_turn_speech(
+                user_input,
+                QUALIFICATION_SCRIPT_STEPS["ESCALATE_HUMAN"],
+                state_instruction="Acknowledge the request and confirm immediate transfer to a senior human underwriting advisor.",
+            )
             self.history.append({"speaker": "AGENT", "text": speech})
             return {
                 "speech_text": speech,
@@ -107,15 +139,22 @@ class HealthInsuranceVoiceAgent:
                 "rag_grounding": None,
                 "action_executed": action_triggered,
                 "profile": self.profile,
-                "escalated": True
+                "escalated": True,
+                "generation_provider": generation_provider
             }
 
         # 2. Out-of-Scope Detection (e.g. pet, dog, cat, car, auto, vehicle, tesla, flight) -> Safe Fallback Guardrail
         if re.search(r'\b(pet|dog|cat|car|auto|vehicle|tesla|crypto|flight|baggage|property)\b', user_lower):
-            speech = (
+            fallback_oos = (
                 "I specialize strictly in Aegis Comprehensive Human Health Insurance, so I do not have verified "
                 "data regarding property, pet, or auto insurance in my knowledge base. Would you like me to connect "
                 "you with our general lines department?"
+            )
+            # [LLM GENERATION] Generate safe out-of-domain refusal without hallucinating coverage
+            speech, generation_provider = self._generate_turn_speech(
+                user_input,
+                fallback_oos,
+                state_instruction="Politely explain that you only handle Aegis Human Health Insurance and offer transfer to general lines.",
             )
             self.history.append({"speaker": "AGENT", "text": speech})
             return {
@@ -124,7 +163,8 @@ class HealthInsuranceVoiceAgent:
                 "rag_grounding": {"verdict": "SAFE_FALLBACK_TRIGGERED", "reason": "Query out of domain"},
                 "action_executed": None,
                 "profile": self.profile,
-                "escalated": False
+                "escalated": False,
+                "generation_provider": generation_provider
             }
 
         # 3. Dynamic RAG Query Check (Consultation, Policy Questions, Objections)
@@ -281,6 +321,14 @@ class HealthInsuranceVoiceAgent:
 
         else:
             speech = "Thank you for consulting with Aegis Health Shield. Is there anything else I can assist you with today?"
+
+        # [LLM GENERATION] Replace static state-machine reply with live LLM output when configured
+        if generation_provider == "deterministic_template":
+            speech, generation_provider = self._generate_turn_speech(
+                user_input,
+                speech,
+                state_instruction=f"Deliver the next step for state '{self.state}' concisely (1-2 sentences) using any quote/action details: {action_triggered or 'none'}.",
+            )
 
         self.history.append({"speaker": "AGENT", "text": speech})
         return {

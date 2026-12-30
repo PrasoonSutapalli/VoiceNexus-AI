@@ -210,6 +210,7 @@
             <!-- Dynamic chat log -->
           </div>
           <form class="chat-input-bar" onsubmit="handleQ3Submit(event)">
+            <button type="button" id="q3-mic-btn" class="btn btn-secondary btn-mic" onclick="toggleQ3Mic()" title="Speak in Taglish/English or Bahasa Indonesia">🎙️ Mic</button>
             <input type="text" id="q3-input-text" placeholder="Magtanong in Taglish or speak in Bahasa..." required>
             <button type="submit" class="btn btn-primary">Send</button>
           </form>
@@ -249,6 +250,9 @@
         </div>
         <button id="q4-start-stream-btn" class="btn btn-primary" onclick="startQ4StreamingSimulation()">
           ▶ Start Real-Time Audio Streaming
+        </button>
+        <button id="q4-mic-btn" class="btn btn-secondary btn-mic" onclick="toggleQ4LiveMic()" title="Stream live microphone audio into Q4 ASR & Nudge Pipeline">
+          🎙️ Live Mic Stream
         </button>
         <button class="btn btn-secondary" onclick="runQ4FullBenchmark()">
           📊 Calculate P50 / P95 Latency Report

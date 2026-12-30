@@ -162,17 +162,22 @@ class AssessmentHTTPRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(resp)
             return
 
-        # API: Q4 Process Chunk
+        # API: Q4 Process Chunk (supports text simulation OR live base64 audio bytes for ASR)
         if path == "/api/q4/process_chunk":
             speaker = payload.get("speaker", "CUSTOMER")
             text = payload.get("text", "")
             is_ambient = payload.get("is_ambient", False)
+            audio_b64 = payload.get("audio_base64", "")
+            audio_bytes = base64.b64decode(audio_b64) if audio_b64 else None
+            mime_type = payload.get("mime_type", "audio/webm")
             evt = q4_pipeline.process_chunk(
                 chunk_id=len(q4_pipeline.processed_events) + 1,
                 timestamp_s=len(q4_pipeline.processed_events) * 2.5,
                 speaker=speaker,
                 utterance_text=text,
-                is_ambient_noise=is_ambient
+                is_ambient_noise=is_ambient,
+                audio_bytes=audio_bytes,
+                mime_type=mime_type,
             )
             self._send_json(evt)
             return

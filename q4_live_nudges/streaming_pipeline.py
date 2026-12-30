@@ -7,6 +7,7 @@ triggers signal extraction and nudge control, and measures component latencies.
 import time
 import asyncio
 from typing import Dict, Any, List, Callable, Optional
+from voice_providers import transcribe_audio
 from .signal_detector import SignalExtractionEngine
 from .nudge_engine import NudgeControlEngine
 
@@ -23,18 +24,39 @@ class StreamingCallPipeline:
         self.latency_records: List[Dict[str, float]] = []
         self.processed_events: List[Dict[str, Any]] = []
 
-    def process_chunk(self, chunk_id: int, timestamp_s: float, speaker: str, utterance_text: str, is_ambient_noise: bool = False) -> Dict[str, Any]:
+    def process_chunk(
+        self,
+        chunk_id: int,
+        timestamp_s: float,
+        speaker: str,
+        utterance_text: str = "",
+        is_ambient_noise: bool = False,
+        audio_bytes: Optional[bytes] = None,
+        mime_type: str = "audio/webm",
+    ) -> Dict[str, Any]:
         """
         Processes a single streamed audio turn / chunk through the full pipeline.
-        Records component-level latencies for ASR, Signal Extraction, and Nudge Dispatch.
+        [LIVE AUDIO ASR] If raw audio_bytes are supplied, transcribes them via Deepgram/Whisper
+        and measures real ASR latency; otherwise runs in benchmark emulation mode.
         """
         t0 = time.perf_counter()
+        asr_provider = "simulated_asr"
 
-        # 1. Simulated Streaming ASR Latency (Empirical Deepgram Nova-2 / Whisper benchmark ~180-280ms)
-        asr_simulated_delay = 0.002  # Simulated processing overhead
-        time.sleep(asr_simulated_delay)
-        t_asr = time.perf_counter()
-        asr_latency_ms = round((t_asr - t0) * 1000.0 + 195.0, 2)  # Benchmark baseline
+        # 1. [LIVE AUDIO ASR] Real ASR when audio_bytes are provided; otherwise simulated benchmark baseline
+        if audio_bytes:
+            transcript, live_provider = transcribe_audio(audio_bytes, mime_type=mime_type, language="en")
+            t_asr = time.perf_counter()
+            asr_latency_ms = round((t_asr - t0) * 1000.0, 2)
+            if transcript:
+                utterance_text = transcript
+                asr_provider = live_provider or "live_asr"
+            elif not utterance_text:
+                is_ambient_noise = True
+        else:
+            asr_simulated_delay = 0.002  # Simulated processing overhead
+            time.sleep(asr_simulated_delay)
+            t_asr = time.perf_counter()
+            asr_latency_ms = round((t_asr - t0) * 1000.0 + 195.0, 2)  # Benchmark baseline
 
         # Ambient noise check (VAD Gating)
         if is_ambient_noise:
@@ -91,6 +113,7 @@ class StreamingCallPipeline:
             "timestamp_s": timestamp_s,
             "speaker": speaker,
             "transcript": utterance_text,
+            "asr_provider": asr_provider,
             "raw_signals_detected": len(raw_signals),
             "nudges": approved_nudges,
             "latencies_ms": {

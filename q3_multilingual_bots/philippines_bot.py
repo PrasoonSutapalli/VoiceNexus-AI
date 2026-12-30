@@ -7,6 +7,7 @@ cultural politeness markers ('po'/'opo'), and human escalation.
 import re
 import uuid
 from typing import Dict, Any, List, Optional
+from voice_providers import generate_llm_response
 
 
 class PhilippinesBancassuranceBot:
@@ -22,6 +23,27 @@ class PhilippinesBancassuranceBot:
         self.state = "GREETING"
         self.history: List[Dict[str, str]] = []
         self.escalated = False
+
+    def _generate_localized_speech(self, user_input: str, fallback_speech: str, objective: str) -> tuple[str, str]:
+        """
+        [LLM GENERATION] Generates a natural Taglish bancassurance response via Gemini/OpenAI
+        when configured in .env; otherwise falls back to the localized template.
+        """
+        system_prompt = (
+            f"You are a polite Philippine Bancassurance Voice Agent partnering with {self.bank_name} "
+            f"speaking with {self.customer_name}. Use natural Metro Manila Taglish code-switching "
+            f"(mix English banking terms like policy, premium, lapse, auto-debit, beneficiary with Tagalog syntax "
+            f"and respect markers 'po'/'opo'). Keep replies to 2 concise sentences for TTS voice playback.\n"
+            f"CURRENT STATE: {self.state}\nOBJECTIVE: {objective}"
+        )
+        llm_speech, llm_provider = generate_llm_response(
+            system_prompt=system_prompt,
+            user_message=user_input,
+            history=self.history,
+        )
+        if llm_speech:
+            return llm_speech, (llm_provider or "llm")
+        return fallback_speech, "deterministic_template"
 
     def process_turn(self, user_input: str) -> Dict[str, Any]:
         """Processes conversational turns in Taglish/English/Tagalog."""
@@ -39,8 +61,14 @@ class PhilippinesBancassuranceBot:
                 "para mas maasikaso po kayo nang maayos. Please stay on the line po."
             )
             action_executed = {"task": "ESCALATE_TO_PH_BANCASSURANCE_DESK", "market": "PH", "language": "Taglish"}
+            # [LLM GENERATION] Generate dynamic Taglish escalation response
+            speech, generation_provider = self._generate_localized_speech(
+                user_input,
+                speech,
+                objective="Politely confirm immediate transfer to a Senior Bancassurance Specialist.",
+            )
             self.history.append({"speaker": "AGENT", "text": speech})
-            return {"speech_text": speech, "state": self.state, "escalated": True, "action": action_executed}
+            return {"speech_text": speech, "state": self.state, "escalated": True, "action": action_executed, "generation_provider": generation_provider}
 
         # 2. Inquiries on Beneficiary, Policy Lapse, and Riders
         if any(w in text for w in ['lapse', 'mag-lapse', 'hindi makabayad', 'delay', 'overdue']):
@@ -91,10 +119,18 @@ class PhilippinesBancassuranceBot:
         else:
             speech = "Salamat po! Nandito po ako lagi para tumulong sa inyong bancassurance concerns."
 
+        # [LLM GENERATION] Replace static template with live Taglish LLM response when configured
+        speech, generation_provider = self._generate_localized_speech(
+            user_input,
+            speech,
+            objective=f"Respond accurately for state '{self.state}' (action={action_executed or 'none'}).",
+        )
+
         self.history.append({"speaker": "AGENT", "text": speech})
         return {
             "speech_text": speech,
             "state": self.state,
             "escalated": self.escalated,
-            "action": action_executed
+            "action": action_executed,
+            "generation_provider": generation_provider
         }

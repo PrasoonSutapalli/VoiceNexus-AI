@@ -212,14 +212,16 @@ async function handleQ1Submit(e) {
   }
 }
 
-function appendQ1Bubble(speaker, text) {
+function appendQ1Bubble(speaker, text, providerTag) {
   const logBox = document.getElementById('q1-chat-log');
   const bubble = document.createElement('div');
   bubble.className = `chat-bubble ${speaker === 'agent' ? 'agent-bubble' : 'user-bubble'}`;
   
   const tag = document.createElement('div');
   tag.className = 'speaker-tag';
-  tag.textContent = speaker === 'agent' ? 'Aria (Voice Agent)' : 'Customer';
+  tag.textContent = speaker === 'agent'
+    ? `Aria (Voice Agent)${providerTag ? ` • ${providerTag}` : ''}`
+    : 'Customer';
   
   const p = document.createElement('p');
   p.textContent = text;
@@ -236,7 +238,7 @@ function appendQ1Bubble(speaker, text) {
 
 function updateQ1UI(data) {
   if (data.speech_text) {
-    appendQ1Bubble('agent', data.speech_text);
+    appendQ1Bubble('agent', data.speech_text, data.generation_provider);
   }
 
   // Update State Pill
@@ -521,16 +523,108 @@ async function handleQ3Submit(e) {
     });
     const data = await res.json();
     
-    // Agent bubble
+    // Agent bubble (with visible LLM/template provider tag & TTS playback)
     const agentBubble = document.createElement('div');
     agentBubble.className = 'chat-bubble agent-bubble';
-    agentBubble.innerHTML = `<div class="speaker-tag">Bot</div><p>${data.speech_text}</p>`;
+    const genTag = data.generation_provider ? ` • ${data.generation_provider}` : '';
+    agentBubble.innerHTML = `<div class="speaker-tag">Bot${genTag}</div><p>${data.speech_text}</p>`;
     chatLog.appendChild(agentBubble);
     chatLog.scrollTop = chatLog.scrollHeight;
     speakText(data.speech_text);
   } catch (err) {
     console.warn('Q3 API error:', err);
   }
+}
+
+// [LIVE ASR] Multilingual Microphone Capture for Tab 3 (Taglish / Bahasa Indonesia)
+let q3MicActive = false;
+let q3Recognition = null;
+
+function setQ3MicState(active) {
+  q3MicActive = active;
+  const btn = document.getElementById('q3-mic-btn');
+  if (!btn) return;
+  btn.classList.toggle('recording', active);
+  btn.textContent = active ? '⏹ Stop' : '🎙️ Mic';
+}
+
+function toggleQ3Mic() {
+  if (q3MicActive) {
+    if (q3Recognition) q3Recognition.stop();
+    setQ3MicState(false);
+    return;
+  }
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    alert('Live microphone ASR requires Chrome/Edge Web Speech API.');
+    return;
+  }
+  q3Recognition = new SpeechRec();
+  q3Recognition.lang = currentMarket === 'ph' ? 'fil-PH' : 'id-ID';
+  q3Recognition.interimResults = false;
+  q3Recognition.onresult = (event) => {
+    const transcript = event.results[0][0].transcript;
+    if (transcript) {
+      document.getElementById('q3-input-text').value = transcript;
+      handleQ3Submit({ preventDefault: () => {} });
+    }
+  };
+  q3Recognition.onerror = () => setQ3MicState(false);
+  q3Recognition.onend = () => setQ3MicState(false);
+  q3Recognition.start();
+  setQ3MicState(true);
+}
+
+// [LIVE ASR] Live Microphone Audio Streaming into Q4 Nudge Pipeline
+let q4MicActive = false;
+let q4Recognition = null;
+
+function setQ4MicState(active) {
+  q4MicActive = active;
+  const btn = document.getElementById('q4-mic-btn');
+  if (!btn) return;
+  btn.classList.toggle('recording', active);
+  btn.textContent = active ? '⏹ Stop Mic Stream' : '🎙️ Live Mic Stream';
+}
+
+function toggleQ4LiveMic() {
+  if (q4MicActive) {
+    if (q4Recognition) q4Recognition.stop();
+    setQ4MicState(false);
+    return;
+  }
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    alert('Live microphone ASR requires Chrome/Edge Web Speech API.');
+    return;
+  }
+  q4Recognition = new SpeechRec();
+  q4Recognition.lang = 'en-US';
+  q4Recognition.continuous = true;
+  q4Recognition.interimResults = false;
+  q4Recognition.onresult = async (event) => {
+    const last = event.results[event.results.length - 1];
+    if (!last.isFinal) return;
+    const transcript = last[0].transcript.trim();
+    if (!transcript) return;
+    try {
+      const res = await fetch('/api/q4/process_chunk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ speaker: 'CUSTOMER', text: transcript, is_ambient: false })
+      });
+      const evt = await res.json();
+      if (typeof renderQ4Event === 'function') {
+        renderQ4Event(evt);
+      }
+    } catch (err) {
+      console.warn('Q4 live mic error:', err);
+    }
+  };
+  q4Recognition.onerror = () => setQ4MicState(false);
+  q4Recognition.onend = () => setQ4MicState(false);
+  q4Recognition.start();
+  setQ4MicState(true);
 }
 
 // -------------------------------------------------------------

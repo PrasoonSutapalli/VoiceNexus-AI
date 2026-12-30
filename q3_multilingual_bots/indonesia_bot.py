@@ -7,6 +7,7 @@ regional conversational nuances (East Java / Javanese colloquial registers), and
 import re
 import uuid
 from typing import Dict, Any, List, Optional
+from voice_providers import generate_llm_response
 
 
 class IndonesiaMultifinanceBot:
@@ -22,6 +23,27 @@ class IndonesiaMultifinanceBot:
         self.state = "GREETING"
         self.history: List[Dict[str, str]] = []
         self.escalated = False
+
+    def _generate_localized_speech(self, user_input: str, fallback_speech: str, objective: str) -> tuple[str, str]:
+        """
+        [LLM GENERATION] Generates a natural Bahasa Indonesia / Javanese multifinance response
+        via Gemini/OpenAI when configured in .env; otherwise falls back to the localized template.
+        """
+        system_prompt = (
+            f"You are a polite Indonesian Multifinance Voice Agent from {self.finance_company} "
+            f"speaking with {self.customer_name}. Use authentic Indonesian finance loanwords "
+            f"(cicilan, angsuran, tenor, denda, jatuh tempo, keringanan, Virtual Account) and polite "
+            f"honorifics/regional warmth ('Pak', 'nggih', 'matur nuwun' when appropriate). Keep replies to 2 concise sentences for TTS voice playback.\n"
+            f"CURRENT STATE: {self.state}\nOBJECTIVE: {objective}"
+        )
+        llm_speech, llm_provider = generate_llm_response(
+            system_prompt=system_prompt,
+            user_message=user_input,
+            history=self.history,
+        )
+        if llm_speech:
+            return llm_speech, (llm_provider or "llm")
+        return fallback_speech, "deterministic_template"
 
     def process_turn(self, user_input: str) -> Dict[str, Any]:
         """Processes conversational turns in Indonesian with loanword and regional dialect support."""
@@ -42,8 +64,14 @@ class IndonesiaMultifinanceBot:
                 f"untuk membantu solusi kendala pembayaran Bapak. Mohon ditunggu sebentar ya Pak."
             )
             action_executed = {"task": "ESCALATE_TO_ID_MULTIFINANCE_AGENT", "market": "ID", "language": "Indonesian"}
+            # [LLM GENERATION] Generate dynamic Indonesian escalation response
+            speech, generation_provider = self._generate_localized_speech(
+                user_input,
+                speech,
+                objective="Politely confirm transfer to the financing officer team.",
+            )
             self.history.append({"speaker": "AGENT", "text": speech})
-            return {"speech_text": speech, "state": self.state, "escalated": True, "action": action_executed}
+            return {"speech_text": speech, "state": self.state, "escalated": True, "action": action_executed, "generation_provider": generation_provider}
 
         # 2. Penalty & Dispute Handling (Denda / Keringanan / Jatuh Tempo)
         if any(w in text for w in ['denda', 'keringanan', 'potong', 'mahal', 'keberatan', 'ndak bisa bayar denda']):
@@ -88,10 +116,18 @@ class IndonesiaMultifinanceBot:
         else:
             speech = f"Terima kasih {self.customer_name}, kami siap melayani informasi pembiayaan Bapak."
 
+        # [LLM GENERATION] Replace static template with live Indonesian LLM response when configured
+        speech, generation_provider = self._generate_localized_speech(
+            user_input,
+            speech,
+            objective=f"Respond accurately for state '{self.state}' (action={action_executed or 'none'}).",
+        )
+
         self.history.append({"speaker": "AGENT", "text": speech})
         return {
             "speech_text": speech,
             "state": self.state,
             "escalated": self.escalated,
-            "action": action_executed
+            "action": action_executed,
+            "generation_provider": generation_provider
         }
