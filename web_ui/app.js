@@ -8,9 +8,64 @@ let currentMarket = 'ph';
 let q1CallId = 'CALL_LIVE_' + Math.floor(Math.random() * 10000);
 let q3ConversationHistory = [];
 let q4StreamTimer = null;
+let providerCapabilities = {
+  asr: 'browser_web_speech_api',
+  asr_backend_configured: false,
+  llm: 'deterministic_template_fallback',
+  llm_configured: false,
+  tts: 'browser_speech_synthesis',
+  tts_backend_configured: false
+};
+let activeAudioEl = null;
+let activeRecognition = null;
+let activeMediaRecorder = null;
+let recordedChunks = [];
+let isMicActive = false;
 
-// Speech Synthesis Helper
-function speakText(text) {
+async function loadProviderCapabilities() {
+  try {
+    const res = await fetch('/api/capabilities');
+    if (res.ok) {
+      providerCapabilities = await res.json();
+      const badge = document.getElementById('provider-capabilities-badge');
+      if (badge) {
+        badge.textContent = `ASR: ${providerCapabilities.asr} | LLM: ${providerCapabilities.llm} | TTS: ${providerCapabilities.tts}`;
+      }
+    }
+  } catch (err) {
+    console.warn('Could not fetch provider capabilities:', err);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', loadProviderCapabilities);
+
+// Speech Synthesis Helper (Backend ElevenLabs/OpenAI TTS with Browser Web Speech fallback)
+async function speakText(text) {
+  if (!text) return;
+  if (activeAudioEl) {
+    activeAudioEl.pause();
+    activeAudioEl = null;
+  }
+  if (providerCapabilities.tts_backend_configured) {
+    try {
+      const res = await fetch('/api/tts/synthesize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      const contentType = res.headers.get('Content-Type') || '';
+      if (res.ok && contentType.startsWith('audio/')) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        activeAudioEl = new Audio(url);
+        activeAudioEl.onended = () => URL.revokeObjectURL(url);
+        await activeAudioEl.play();
+        return;
+      }
+    } catch (err) {
+      console.warn('Backend TTS failed, falling back to browser speechSynthesis:', err);
+    }
+  }
   if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
@@ -18,6 +73,96 @@ function speakText(text) {
     utterance.pitch = 1.0;
     window.speechSynthesis.speak(utterance);
   }
+}
+
+function setMicButtonState(recording) {
+  isMicActive = recording;
+  const btn = document.getElementById('q1-mic-btn');
+  if (!btn) return;
+  if (recording) {
+    btn.classList.add('recording');
+    btn.textContent = '⏹ Stop';
+  } else {
+    btn.classList.remove('recording');
+    btn.textContent = '🎙️ Mic';
+  }
+}
+
+async function toggleQ1Mic() {
+  if (isMicActive) {
+    if (activeMediaRecorder && activeMediaRecorder.state !== 'inactive') {
+      activeMediaRecorder.stop();
+    }
+    if (activeRecognition) {
+      activeRecognition.stop();
+    }
+    setMicButtonState(false);
+    return;
+  }
+
+  // Option A: Backend ASR (Deepgram Nova-2 / OpenAI Whisper) via MediaRecorder
+  if (providerCapabilities.asr_backend_configured && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordedChunks = [];
+      activeMediaRecorder = new MediaRecorder(stream);
+      activeMediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+      };
+      activeMediaRecorder.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(recordedChunks, { type: activeMediaRecorder.mimeType || 'audio/webm' });
+        try {
+          const res = await fetch('/api/asr/transcribe?language=en', {
+            method: 'POST',
+            headers: { 'Content-Type': blob.type || 'audio/webm' },
+            body: blob
+          });
+          const data = await res.json();
+          if (data.transcript) {
+            document.getElementById('q1-input-text').value = data.transcript;
+            handleQ1Submit({ preventDefault: () => {} });
+          }
+        } catch (err) {
+          console.error('Backend ASR error:', err);
+        }
+        setMicButtonState(false);
+      };
+      activeMediaRecorder.start();
+      setMicButtonState(true);
+      return;
+    } catch (err) {
+      console.warn('MediaRecorder unavailable, trying browser SpeechRecognition:', err);
+    }
+  }
+
+  // Option B: Browser Web Speech API (Zero-key live ASR in Chrome/Edge)
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    alert('Live microphone ASR requires Chrome/Edge Web Speech API or a backend DEEPGRAM_API_KEY / OPENAI_API_KEY.');
+    return;
+  }
+  activeRecognition = new SpeechRec();
+  activeRecognition.lang = 'en-US';
+  activeRecognition.interimResults = false;
+  activeRecognition.maxAlternatives = 1;
+
+  activeRecognition.onresult = (event) => {
+    const transcript = event.results[0][0].transcript;
+    if (transcript) {
+      document.getElementById('q1-input-text').value = transcript;
+      handleQ1Submit({ preventDefault: () => {} });
+    }
+  };
+  activeRecognition.onerror = (event) => {
+    console.warn('SpeechRecognition error:', event.error);
+    setMicButtonState(false);
+  };
+  activeRecognition.onend = () => {
+    setMicButtonState(false);
+  };
+  activeRecognition.start();
+  setMicButtonState(true);
 }
 
 // -------------------------------------------------------------

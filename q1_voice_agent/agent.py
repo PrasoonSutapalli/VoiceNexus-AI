@@ -8,8 +8,9 @@ import re
 import uuid
 from typing import Dict, Any, List, Optional
 from q2_knowledge_base.kb_store import default_kb
+from voice_providers import generate_llm_response
 from .actions import BusinessActionHandler
-from .prompts import QUALIFICATION_SCRIPT_STEPS
+from .prompts import QUALIFICATION_SCRIPT_STEPS, VOICE_AGENT_SYSTEM_PROMPT
 
 
 class HealthInsuranceVoiceAgent:
@@ -90,6 +91,7 @@ class HealthInsuranceVoiceAgent:
         user_lower = user_input.lower()
         rag_citation = None
         action_triggered = None
+        generation_provider = "deterministic_template"
 
         # 1. Immediate Escalation Trigger Check
         escalation_keywords = ['human', 'agent', 'supervisor', 'representative', 'operator', 'talk to person', 'real person', 'manager']
@@ -143,9 +145,17 @@ class HealthInsuranceVoiceAgent:
             if search_results:
                 top_doc = search_results[0]
                 rag_citation = top_doc
-                
-                # Grounded Response Construction
-                if top_doc["record_id"] == "kb_product_002":
+
+                llm_speech, llm_provider = generate_llm_response(
+                    system_prompt=VOICE_AGENT_SYSTEM_PROMPT,
+                    user_message=user_input,
+                    history=self.history,
+                    kb_context=top_doc,
+                )
+                if llm_speech:
+                    speech = llm_speech
+                    generation_provider = llm_provider or "llm"
+                elif top_doc["record_id"] == "kb_product_002":
                     speech = (
                         "For Gold Care with $750,000+ coverage, there is zero room rent capping—single private or deluxe "
                         "AC rooms are covered at actuals. For plans up to $500,000, room rent is capped at 1% and ICU at 2% daily."
@@ -198,7 +208,8 @@ class HealthInsuranceVoiceAgent:
                     "rag_grounding": rag_citation,
                     "action_executed": None,
                     "profile": self.profile,
-                    "escalated": False
+                    "escalated": False,
+                    "generation_provider": generation_provider
                 }
 
         # 4. Sequential Discovery State Machine
@@ -278,5 +289,6 @@ class HealthInsuranceVoiceAgent:
             "rag_grounding": rag_citation,
             "action_executed": action_triggered,
             "profile": self.profile,
-            "escalated": self.escalated
+            "escalated": self.escalated,
+            "generation_provider": generation_provider
         }

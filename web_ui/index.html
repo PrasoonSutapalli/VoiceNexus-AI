@@ -26,7 +26,7 @@
     </div>
     <div class="header-badges">
       <span class="status-badge live-status"><span class="status-indicator"></span> Backend Active</span>
-      <span class="status-badge model-badge">Gemini / Deepgram Nova-2 / Custom RAG</span>
+      <span id="provider-capabilities-badge" class="status-badge model-badge">Checking ASR / LLM / TTS...</span>
     </div>
   </header>
 
@@ -90,8 +90,9 @@
 
           <!-- Input Bar -->
           <form class="chat-input-bar" onsubmit="handleQ1Submit(event)">
+            <button type="button" id="q1-mic-btn" class="btn btn-secondary btn-mic" onclick="toggleQ1Mic()" title="Hold or click to speak via live microphone">🎙️ Mic</button>
             <input type="text" id="q1-input-text" placeholder="Speak or type customer response (e.g., 'I am 35, based in Chicago, no illness...')" required>
-            <button type="submit" id="q1-send-btn" class="btn btn-primary">Speak / Send</button>
+            <button type="submit" id="q1-send-btn" class="btn btn-primary">Send</button>
           </form>
         </div>
 

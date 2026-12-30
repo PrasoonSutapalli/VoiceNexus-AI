@@ -272,6 +272,19 @@ body {
   background-color: var(--bg-surface-subtle);
 }
 
+.btn-mic.recording {
+  background-color: #dc2626;
+  color: #fff;
+  border-color: #dc2626;
+  animation: micPulse 1.2s infinite;
+}
+
+@keyframes micPulse {
+  0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45); }
+  70% { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+}
+
 .btn-sm {
   font-size: 0.75rem;
   padding: 0.35rem 0.75rem;

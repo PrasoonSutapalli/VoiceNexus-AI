@@ -7,11 +7,14 @@ Operates standalone with standard library HTTP server or ASGI FastAPI.
 import os
 import sys
 import json
+import base64
 import urllib.parse
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 
 # Add parent directory to module search path
 sys.path.insert(0, os.path.dirname(__file__))
+
+from voice_providers import get_provider_capabilities, transcribe_audio, synthesize_speech
 
 from q1_voice_agent.agent import HealthInsuranceVoiceAgent
 from q2_knowledge_base.kb_store import default_kb
@@ -59,6 +62,11 @@ class AssessmentHTTPRequestHandler(SimpleHTTPRequestHandler):
         path = parsed.path
         query_params = urllib.parse.parse_qs(parsed.query)
 
+        # API: Provider Capabilities (ASR / LLM / TTS)
+        if path == "/api/capabilities":
+            self._send_json(get_provider_capabilities())
+            return
+
         # API: Q2 KB Search
         if path == "/api/q2/search":
             q = query_params.get("q", [""])[0]
@@ -84,8 +92,52 @@ class AssessmentHTTPRequestHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        query_params = urllib.parse.parse_qs(parsed.query)
         content_length = int(self.headers.get("Content-Length", 0))
         body_bytes = self.rfile.read(content_length)
+        content_type = self.headers.get("Content-Type", "application/json")
+
+        # API: ASR Audio Transcription (Deepgram Nova-2 / OpenAI Whisper)
+        if path == "/api/asr/transcribe":
+            language = query_params.get("language", ["en"])[0]
+            if "application/json" in content_type:
+                payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+                b64 = payload.get("audio_base64", "")
+                audio_bytes = base64.b64decode(b64) if b64 else b""
+                mime_type = payload.get("mime_type", "audio/webm")
+                language = payload.get("language", language)
+            else:
+                audio_bytes = body_bytes
+                mime_type = content_type.split(";")[0].strip() or "audio/webm"
+
+            transcript, provider = transcribe_audio(audio_bytes, mime_type=mime_type, language=language)
+            if transcript:
+                self._send_json({"transcript": transcript, "provider": provider})
+            else:
+                self._send_json(
+                    {"transcript": "", "provider": None, "fallback": "browser_web_speech_api"},
+                    status=200,
+                )
+            return
+
+        # API: TTS Speech Synthesis (ElevenLabs / OpenAI TTS)
+        if path == "/api/tts/synthesize":
+            payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+            text = payload.get("text", "")
+            voice_id = payload.get("voice_id")
+            audio_bytes, mime_type, provider = synthesize_speech(text, voice_id=voice_id)
+            if audio_bytes:
+                self.send_response(200)
+                self.send_header("Content-Type", mime_type or "audio/mpeg")
+                self.send_header("Content-Length", str(len(audio_bytes)))
+                self.send_header("X-TTS-Provider", provider or "backend")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(audio_bytes)
+            else:
+                self._send_json({"provider": None, "fallback": "browser_speech_synthesis"}, status=200)
+            return
+
         payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
 
         # API: Q1 Turn
